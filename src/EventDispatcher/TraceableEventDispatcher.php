@@ -7,21 +7,24 @@ namespace Traceway\OpenTelemetryBundle\EventDispatcher;
 use OpenTelemetry\API\Common\Time\Clock;
 use OpenTelemetry\API\Trace\Span;
 use OpenTelemetry\API\Trace\SpanInterface;
+use OpenTelemetry\API\Trace\StatusCode;
 use OpenTelemetry\Context\Context;
 use OpenTelemetry\Context\ScopeInterface;
 use OpenTelemetry\SDK\Trace\ReadableSpanInterface;
 use OpenTelemetry\SemConv\Attributes\CodeAttributes;
+use OpenTelemetry\SemConv\Attributes\ErrorAttributes;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ControllerArgumentsEvent;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Event\KernelEvent;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Contracts\Service\ResetInterface;
 use Traceway\OpenTelemetryBundle\Instrumentation\TracerAwareTrait;
 use Traceway\OpenTelemetryBundle\Util\CallableName;
-use Traceway\OpenTelemetryBundle\Util\KernelSpanError;
+use Traceway\OpenTelemetryBundle\Util\ErrorTypeResolver;
 
 /**
  * Splits the request span into the steps of the HTTP kernel:
@@ -132,7 +135,7 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
         try {
             $this->callListeners($event, $eventName);
         } catch (\Throwable $e) {
-            KernelSpanError::record($span, $e, $this->errorStatusThreshold);
+            $this->recordFailure($span, $e);
 
             throw $e;
         } finally {
@@ -197,7 +200,7 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
             ->startSpan();
 
         if (null !== $exception) {
-            KernelSpanError::record($span, $exception, $this->errorStatusThreshold);
+            $this->recordFailure($span, $exception);
         }
 
         $span->end();
@@ -243,7 +246,7 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
             $openScope->detach();
 
             if ($openId === $id && $event instanceof ExceptionEvent) {
-                KernelSpanError::record($span, $event->getThrowable(), $this->errorStatusThreshold);
+                $this->recordFailure($span, $event->getThrowable());
             }
 
             $span->end();
@@ -252,6 +255,24 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
                 return;
             }
         }
+    }
+
+    /**
+     * Marks a kernel step span (event, controller) as failed when an exception escapes it.
+     *
+     * An HTTP exception below the error threshold (a 404 from the router, a 403 from the
+     * firewall) is the expected outcome of the request, not a failure of the step: like the
+     * server span, the step span stays unset so error counts are not inflated by client errors.
+     */
+    private function recordFailure(SpanInterface $span, \Throwable $exception): void
+    {
+        if ($exception instanceof HttpExceptionInterface && $exception->getStatusCode() < $this->errorStatusThreshold) {
+            return;
+        }
+
+        $span->recordException($exception);
+        $span->setAttribute(ErrorAttributes::ERROR_TYPE, ErrorTypeResolver::resolve($exception));
+        $span->setStatus(StatusCode::STATUS_ERROR, $exception->getMessage());
     }
 
     public function reset(): void

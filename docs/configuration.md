@@ -126,6 +126,7 @@ GET /articles/{id}
 - The controller gets an INTERNAL span named after it, with `code.function.name`. It runs from the end of `kernel.controller_arguments` to the next kernel event, and is active meanwhile, so the controller's queries and HTTP calls are its children.
 - `kernel.request` is the one step whose span is not active while it runs: the request span itself is started by a `kernel.request` listener, so this span is created when the event ends, from the time it started. Spans opened by its listeners, such as a query from a security user provider, are children of the request span. They still fall within `kernel.request` on the timeline.
 - An HTTP exception below `error_status_threshold`, such as the router's 404, does not mark its step as failed, like the request span.
+- `traceway.db.spans_dropped` (see `traces.doctrine.max_spans_per_trace`) goes on the span that is active when a statement is skipped. With kernel tracing, statements run by the controller put it on the controller span, no longer on the request span; filter on any span of the trace rather than on the server span. The count covers the whole trace, so when statements are skipped in several steps, the last of them carries the total.
 
 It is off by default because it adds five or six spans to every traced request. To find the slowest step of a route:
 
