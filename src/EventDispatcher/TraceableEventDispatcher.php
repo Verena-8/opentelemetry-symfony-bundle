@@ -48,15 +48,16 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
 
     /**
      * kernel.finish_request and kernel.terminate are left out: the request span's scope is
-     * detached during the former and the span itself has ended by the latter.
+     * detached during the former, so a span around it would be detached out of order, and
+     * the latter runs with no active scope while the request span ends in its last listener.
      */
     private const TRACED_EVENTS = [
-        KernelEvents::REQUEST => true,
-        KernelEvents::CONTROLLER => true,
-        KernelEvents::CONTROLLER_ARGUMENTS => true,
-        KernelEvents::VIEW => true,
-        KernelEvents::RESPONSE => true,
-        KernelEvents::EXCEPTION => true,
+        KernelEvents::REQUEST,
+        KernelEvents::CONTROLLER,
+        KernelEvents::CONTROLLER_ARGUMENTS,
+        KernelEvents::VIEW,
+        KernelEvents::RESPONSE,
+        KernelEvents::EXCEPTION,
     ];
 
     /**
@@ -65,10 +66,10 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
      * response, but kernel.exception is always dispatched in that case.
      */
     private const CONTROLLER_END_EVENTS = [
-        KernelEvents::VIEW => true,
-        KernelEvents::RESPONSE => true,
-        KernelEvents::EXCEPTION => true,
-        KernelEvents::FINISH_REQUEST => true,
+        KernelEvents::VIEW,
+        KernelEvents::RESPONSE,
+        KernelEvents::EXCEPTION,
+        KernelEvents::FINISH_REQUEST,
     ];
 
     /** @var \WeakMap<Request, ScopeInterface> */
@@ -105,11 +106,11 @@ final class TraceableEventDispatcher implements EventDispatcherInterface, ResetI
             return $this->dispatcher->dispatch($event, $eventName);
         }
 
-        if (isset(self::CONTROLLER_END_EVENTS[$eventName])) {
+        if (\in_array($eventName, self::CONTROLLER_END_EVENTS, true)) {
             $this->endController($event);
         }
 
-        if (!isset(self::TRACED_EVENTS[$eventName]) || !$this->isEnabled()) {
+        if (!\in_array($eventName, self::TRACED_EVENTS, true) || !$this->isEnabled()) {
             return $this->dispatcher->dispatch($event, $eventName);
         }
 
